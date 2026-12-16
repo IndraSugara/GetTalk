@@ -13,11 +13,19 @@ export async function findAllByUserId(
   userId,
   { limit = 20, offset = 0, after = null } = {}
 ) {
+  // UNION ALL lets PostgreSQL use idx_friendships_from_user_status / idx_friendships_to_user_status
+  // instead of a less selective OR scan over the whole table.
   const countRes = await query(
     `SELECT COUNT(*)::int AS total
-     FROM friendships f
-     WHERE (f.from_user_id = $1 OR f.to_user_id = $1)
-       AND f.status = 'accepted'`,
+     FROM (
+       SELECT to_user_id AS friend_id
+       FROM friendships
+       WHERE from_user_id = $1 AND status = 'accepted'
+       UNION ALL
+       SELECT from_user_id AS friend_id
+       FROM friendships
+       WHERE to_user_id = $1 AND status = 'accepted'
+     ) f`,
     [userId]
   );
   const total = countRes.rows[0]?.total ?? 0;
@@ -27,14 +35,19 @@ export async function findAllByUserId(
 
   if (after && UUID_REGEX.test(after)) {
     params.push(after);
+    // Resolve cursor against the same accepted-friend set; uses friendship pair indexes.
     cursorSql = `AND (u.username, u.id) > (
                    SELECT cu.username, cu.id
                    FROM users cu
-                   JOIN friendships cf
-                     ON cf.status = 'accepted'
-                    AND ((cf.from_user_id = $1 AND cf.to_user_id = cu.id)
-                      OR (cf.to_user_id = $1 AND cf.from_user_id = cu.id))
                    WHERE cu.id = $${params.length}
+                     AND EXISTS (
+                       SELECT 1 FROM friendships cf
+                       WHERE cf.status = 'accepted'
+                         AND (
+                           (cf.from_user_id = $1 AND cf.to_user_id = cu.id)
+                           OR (cf.to_user_id = $1 AND cf.from_user_id = cu.id)
+                         )
+                     )
                  )`;
   }
 
@@ -48,14 +61,19 @@ export async function findAllByUserId(
   }
 
   const result = await query(
-    `SELECT u.id AS "userId", u.username, u.nickname, u.bio, u.last_seen_at AS "lastSeenAt"
-     FROM friendships f
-     JOIN users u ON (
-       CASE WHEN f.from_user_id = $1 THEN f.to_user_id
-            ELSE f.from_user_id END
-     ) = u.id
-     WHERE (f.from_user_id = $1 OR f.to_user_id = $1)
-       AND f.status = 'accepted'
+    `WITH accepted_friends AS (
+       SELECT to_user_id AS friend_id
+       FROM friendships
+       WHERE from_user_id = $1 AND status = 'accepted'
+       UNION ALL
+       SELECT from_user_id AS friend_id
+       FROM friendships
+       WHERE to_user_id = $1 AND status = 'accepted'
+     )
+     SELECT u.id AS "userId", u.username, u.nickname, u.bio, u.last_seen_at AS "lastSeenAt"
+     FROM accepted_friends f
+     JOIN users u ON u.id = f.friend_id
+     WHERE 1 = 1
        ${cursorSql}
      ORDER BY u.username ASC, u.id ASC
      LIMIT $${limitParamIdx}
@@ -121,12 +139,23 @@ export async function findPendingRequests(userId, { limit = 21, before = null } 
 
 export async function areFriends(userA, userB) {
   if (!userA || !userB || userA === userB) return false;
+  // Two index-friendly probes (from_user/status and to_user/status) instead of an OR predicate.
   const result = await query(
     `SELECT 1
-     FROM friendships
-     WHERE ((from_user_id = $1 AND to_user_id = $2)
-         OR (from_user_id = $2 AND to_user_id = $1))
-       AND status = 'accepted'
+     FROM (
+       SELECT 1
+       FROM friendships
+       WHERE from_user_id = $1 AND to_user_id = $2 AND status = 'accepted'
+       LIMIT 1
+     ) a
+     UNION ALL
+     SELECT 1
+     FROM (
+       SELECT 1
+       FROM friendships
+       WHERE from_user_id = $2 AND to_user_id = $1 AND status = 'accepted'
+       LIMIT 1
+     ) b
      LIMIT 1`,
     [userA, userB]
   );
@@ -142,13 +171,13 @@ export async function areFriends(userA, userB) {
 export async function findAcceptedFriendIds(userId) {
   if (!userId) return [];
   const result = await query(
-    `SELECT CASE
-              WHEN from_user_id = $1 THEN to_user_id
-              ELSE from_user_id
-            END AS "userId"
+    `SELECT to_user_id AS "userId"
      FROM friendships
-     WHERE (from_user_id = $1 OR to_user_id = $1)
-       AND status = 'accepted'`,
+     WHERE from_user_id = $1 AND status = 'accepted'
+     UNION ALL
+     SELECT from_user_id AS "userId"
+     FROM friendships
+     WHERE to_user_id = $1 AND status = 'accepted'`,
     [userId]
   );
   return result.rows.map((r) => r.userId);
@@ -164,11 +193,16 @@ export async function findRequestById(requestId) {
 }
 
 export async function findExisting(userA, userB) {
+  // UNION ALL keeps each branch index-friendly; unique pair constraint means <=2 rows.
   const result = await query(
     `SELECT id, from_user_id, to_user_id, status
      FROM friendships
-     WHERE (from_user_id = $1 AND to_user_id = $2)
-        OR (from_user_id = $2 AND to_user_id = $1)`,
+     WHERE from_user_id = $1 AND to_user_id = $2
+     UNION ALL
+     SELECT id, from_user_id, to_user_id, status
+     FROM friendships
+     WHERE from_user_id = $2 AND to_user_id = $1
+     LIMIT 1`,
     [userA, userB]
   );
   return result.rows[0] || null;

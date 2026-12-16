@@ -59,7 +59,9 @@ export async function findById(id) {
 }
 
 export async function findByEmail(email) {
-  const normalized = typeof email === 'string' ? email.trim() : '';
+  // Normalize in JS so the parameter is a plain value; LOWER(email) matches idx_users_email_lower.
+  // (TRIM removed from column side; emails are stored normalized and should not contain surrounding spaces.)
+  const normalized = typeof email === 'string' ? email.trim().toLowerCase() : '';
   const result = await query(
     `SELECT id, username, email, nickname, bio, last_seen_at,
             password_hash, failed_login_attempts,
@@ -74,7 +76,9 @@ export async function findByEmail(email) {
               ELSE 0
             END AS login_lock_remaining_seconds,
             created_at, updated_at
-     FROM users WHERE LOWER(TRIM(email)) = LOWER(TRIM($1))`,
+     FROM users
+     WHERE LOWER(email) = $1
+     LIMIT 1`,
     [normalized]
   );
   return result.rows[0] || null;
@@ -297,22 +301,25 @@ export async function search(q, optionsOrLimit = {}) {
 
   const limit = Math.min(Math.max(1, Number(rawLimit) || DEFAULT_USER_SEARCH_LIMIT), MAX_USER_SEARCH_LIMIT);
   const offset = Math.max(0, Number(rawOffset) || 0);
-  const pattern = `%${q}%`;
+  // Escape LIKE wildcards to prevent accidental full scans / pattern injection in the search term.
+  const escaped = q.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+  const pattern = `%${escaped}%`;
 
-  const countRes = await query(
-    `SELECT COUNT(*)::int AS total
+  // Note: ILIKE '%term%' still needs pg_trgm GIN indexes (see query_index_optimization migration).
+  // COALESCE removed so idx_users_nickname_trgm can be considered by planner.
+  const whereSql = `
      FROM users
      WHERE email_verified = TRUE
-       AND (username ILIKE $1 OR COALESCE(nickname, '') ILIKE $1)`,
+       AND (username ILIKE $1 OR nickname ILIKE $1)`;
+
+  const countRes = await query(
+    `SELECT COUNT(*)::int AS total${whereSql}`,
     [pattern]
   );
   const total = countRes.rows[0]?.total ?? 0;
 
   const result = await query(
-    `SELECT id, username, nickname, bio, last_seen_at
-     FROM users
-     WHERE email_verified = TRUE
-       AND (username ILIKE $1 OR COALESCE(nickname, '') ILIKE $1)
+    `SELECT id, username, nickname, bio, last_seen_at${whereSql}
      ORDER BY username ASC, id ASC
      LIMIT $2 OFFSET $3`,
     [pattern, limit, offset]
