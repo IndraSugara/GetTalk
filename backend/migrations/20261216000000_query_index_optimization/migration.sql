@@ -1,4 +1,4 @@
-﻿-- Query/index optimization audit (PostgreSQL)
+-- Query/index optimization audit (PostgreSQL)
 -- NOTE: Prisma Migrate executes SQL migrations inside a transaction.
 -- Therefore this migration uses CREATE INDEX (not CONCURRENTLY).
 -- For large/production tables, prefer running the CONCURRENTLY variant manually
