@@ -385,7 +385,7 @@
                         </div>
                     </div>
 
-                    <!-- Spec 2: Double Ratchet (1:18) -->
+                    <!-- Spec 2: ECDH + HKDF + AES-GCM (1:18) -->
                     <div
                         class="bg-[#f1f4fd] border border-[#e2e8f0] rounded-[12px] min-w-[220px] px-[18.1px] py-[13px] flex items-center justify-center gap-[10px]"
                         data-node-id="1:18"
@@ -396,13 +396,13 @@
                                 class="font-mono font-bold text-[#131b2e] text-[12px] leading-[16px]"
                                 data-node-id="1:23"
                             >
-                                Double Ratchet
+                                ECDH P-256 + HKDF
                             </span>
                             <span
                                 class="font-mono font-normal text-[#64748b] text-[11px] leading-[16.5px]"
                                 data-node-id="1:25"
                             >
-                                Perfect Forward Secrecy
+                                Kunci Sesi AES-256-GCM
                             </span>
                         </div>
                     </div>

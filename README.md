@@ -7,7 +7,7 @@
 ## Fitur Utama
 
 ### 1. End-to-End Encryption (E2EE) & Kriptografi Klien
-- **Protokol Kriptografi:** Menggunakan **Web Crypto API** dengan kombinasi **ECDH / X3DH** (*Extended Triple Diffie-Hellman*), **Double Ratchet Algorithm** (*Perfect Forward Secrecy* & rotasi kunci sesi per pesan), **HKDF-SHA-256**, dan **AES-256-GCM**.
+- **Protokol Kriptografi:** Menggunakan **Web Crypto API** dengan alur **ECDH P-256** (pertukaran kunci) → **HKDF-SHA-256** (derivasi kunci) → **AES-256-GCM** (enkripsi/dekripsi pesan). Kunci privat ECDH dibuat *non-extractable* dan disimpan lokal; kunci enkripsi percakapan diturunkan dari *shared secret* ECDH melalui HKDF, lalu di-*cache* per percakapan berdasarkan *fingerprint* kunci publik peer.
 - **Zero Plaintext on Server:** Server dan database hanya menyimpan `body_ciphertext` dan `nonce`. Kunci privat tidak pernah meninggalkan perangkat klien (disimpan secara lokal di IndexedDB).
 - **Verifikasi Out-of-Band:** Tersedia antarmuka verifikasi **Safety Number** dan pemindaian **QR Code** untuk memvalidasi identitas kunci publik lawan bicara.
 - **Perlindungan Pergantian Perangkat (*Device Change Protection*):** Deteksi otomatis apabila kunci identitas lawan bicara berubah; transmisi pesan keluar ditahan dalam antrean (*outgoing message queue*) hingga pengguna menyetujui/memverifikasi kunci baru.
